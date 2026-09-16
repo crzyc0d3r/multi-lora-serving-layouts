@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+env/
+*.egg-info/
+.coverage
+
+# Generated training data and trained adapters
+data/
+adapters/
+
+# Benchmark output
+results/
+*.log
+
+# Never commit credentials: the API keys and tokens this project uses are
+# environment variables, not files.
+.env
+*.pem
+
+.DS_Store

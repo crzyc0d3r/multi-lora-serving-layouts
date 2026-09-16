@@ -1,0 +1,16 @@
+# The local simulator (cli.py and the layouts package) uses only the Python
+# standard library, so it runs with nothing installed.
+#
+# pytest is needed for the test suite.
+pytest>=7.0
+
+# Needed only by the scripts that talk to a real deployment:
+#   bench/latency.py, deploy/check_adapters.py   -> openai
+#   bench/cold_start.py, bench/load_test.py      -> requests
+openai>=1.30
+requests>=2.31
+
+# Needed only on the GPU machine that trains the adapters (train/*.py).
+# Install these on the training Pod, not on your laptop. The PyTorch template
+# already ships a CUDA-compatible torch, so do not reinstall it.
+#   pip install trl peft datasets
