@@ -1,10 +1,12 @@
-# multi-lora-serving-layouts
+# Serving multiple LoRA adapters
 
 One hundred fine-tuned variants of a 7B model occupy about **1.5 TB** as merged
 weights, or about **19 GB** when they share one base model. This project makes
 that difference measurable: the memory arithmetic, a worker-pool simulation you
 can run on a laptop, and the real training, deployment and benchmark scripts for
 testing both layouts on actual GPUs.
+
+[Run the project](#running-the-local-study) · [Code map](#code-map)
 
 ## What this is and why
 
@@ -37,54 +39,27 @@ copies mostly duplicate memory and workers.
 
 ## Architecture
 
-```mermaid
-flowchart TD
-    subgraph train["1. Train, on a GPU pod"]
-        DATA["generate_data.py<br/>extract / sql / route"] --> SFT["train_adapters.py<br/>TRL + PEFT, base weights frozen"]
-        SFT --> AD["three adapters<br/>tens of MB each"]
-        AD --> HUB["adapter repos on the Hub"]
-    end
-
-    subgraph deploy["2. Deploy, two layouts, identical settings"]
-        HUB --> SH["shared endpoint<br/>base model + all adapters"]
-        HUB --> SEP["one endpoint per adapter<br/>base model + one adapter"]
-    end
-
-    subgraph measure["3. Measure the same traffic against both"]
-        SH --> BENCH["check_adapters.py<br/>latency.py<br/>cold_start.py<br/>load_test.py"]
-        SEP --> BENCH
-        BENCH --> OUT["delay vs execution,<br/>worker count, billed seconds"]
-    end
-
-    subgraph local["Local, no GPU required"]
-        MEM["layouts/memory.py<br/>merged vs shared footprint"] --> CLI["cli.py"]
-        WRK["layouts/workers.py<br/>cold start, idle timeout, queueing"] --> SIM["layouts/simulate.py<br/>shared vs separate"]
-        SIM --> CLI
-        ECON["layouts/economics.py<br/>GPU-hour cost"] --> CLI
-    end
-
-    OUT -.validates.-> SIM
-```
+![Serving multiple LoRA adapters · Architecture and data flow](docs/architecture.svg)
 
 ## Code map
 
 | File | Responsibility |
 | --- | --- |
-| `cli.py` | Local entry point. `memory`, `techniques`, `simulate`, `cost`. Talks to no GPU and no cloud account. |
-| `layouts/memory.py` | The footprint arithmetic: merged versus shared base, KV-cache headroom, how many variants fit on a card, and what one more variant costs. |
-| `layouts/techniques.py` | The four layouts as data, with the operational consequence of each: does it share a base model, does it share a worker pool, does the first request pay a penalty. |
-| `layouts/workers.py` | The serverless pool. Workers boot, serve, idle out and get billed; every request is scored on two clocks, waiting and executing. This is where latency and cost actually come from. |
-| `layouts/simulate.py` | Builds the two layouts from one identical config, drives both with one identical request stream (`steady` or `bursty`), and renders the comparison. |
-| `layouts/economics.py` | GPU-hour costing, the warm-floor bill per layout, and what share of spend went to waking workers up. |
-| `train/generate_data.py` | Three small datasets whose output shapes differ on purpose (JSON, a SQL query, a queue name), so at serving time it is obvious which adapter answered. |
-| `train/train_adapters.py` | LoRA fine-tuning with TRL and PEFT against one shared base, plus a size check that catches an accidentally merged model. |
-| `deploy/deploy.sh` | Creates either layout with identical GPU, worker limits and idle timeout, so only the layout differs. |
-| `deploy/check_adapters.py` | Confirms an endpoint registered its adapters. Run before measuring anything, or you benchmark the base model by mistake. |
-| `bench/latency.py` | Warm latency per adapter: does switching adapters on a shared base cost anything visible? |
-| `bench/cold_start.py` | Separates `delayTime` from `executionTime` so startup cost stops hiding inside end-to-end latency. |
-| `bench/load_test.py` | Drives both layouts with the same five-minute stream and records per-job waiting time and completion counts. |
-| `tests/test_memory.py` | The footprint and cost arithmetic, including the cases that should fail loudly. |
-| `tests/test_simulate.py` | Worker-pool behaviour: warm pools add no delay, ceilings hold, requests are never lost, and separate endpoints pay startup once per variant. |
+| [`cli.py`](cli.py) | Local entry point. `memory`, `techniques`, `simulate`, `cost`. Talks to no GPU and no cloud account. |
+| [`layouts/memory.py`](layouts/memory.py) | The footprint arithmetic: merged versus shared base, KV-cache headroom, how many variants fit on a card, and what one more variant costs. |
+| [`layouts/techniques.py`](layouts/techniques.py) | The four layouts as data, with the operational consequence of each: does it share a base model, does it share a worker pool, does the first request pay a penalty. |
+| [`layouts/workers.py`](layouts/workers.py) | The serverless pool. Workers boot, serve, idle out and get billed; every request is scored on two clocks, waiting and executing. This is where latency and cost actually come from. |
+| [`layouts/simulate.py`](layouts/simulate.py) | Builds the two layouts from one identical config, drives both with one identical request stream (`steady` or `bursty`), and renders the comparison. |
+| [`layouts/economics.py`](layouts/economics.py) | GPU-hour costing, the warm-floor bill per layout, and what share of spend went to waking workers up. |
+| [`train/generate_data.py`](train/generate_data.py) | Three small datasets whose output shapes differ on purpose (JSON, a SQL query, a queue name), so at serving time it is obvious which adapter answered. |
+| [`train/train_adapters.py`](train/train_adapters.py) | LoRA fine-tuning with TRL and PEFT against one shared base, plus a size check that catches an accidentally merged model. |
+| [`deploy/deploy.sh`](deploy/deploy.sh) | Creates either layout with identical GPU, worker limits and idle timeout, so only the layout differs. |
+| [`deploy/check_adapters.py`](deploy/check_adapters.py) | Confirms an endpoint registered its adapters. Run before measuring anything, or you benchmark the base model by mistake. |
+| [`bench/latency.py`](bench/latency.py) | Warm latency per adapter: does switching adapters on a shared base cost anything visible? |
+| [`bench/cold_start.py`](bench/cold_start.py) | Separates `delayTime` from `executionTime` so startup cost stops hiding inside end-to-end latency. |
+| [`bench/load_test.py`](bench/load_test.py) | Drives both layouts with the same five-minute stream and records per-job waiting time and completion counts. |
+| [`tests/test_memory.py`](tests/test_memory.py) | The footprint and cost arithmetic, including the cases that should fail loudly. |
+| [`tests/test_simulate.py`](tests/test_simulate.py) | Worker-pool behaviour: warm pools add no delay, ceilings hold, requests are never lost, and separate endpoints pay startup once per variant. |
 
 How it fits together: `layouts/workers.py` is the engine, and everything else is
 either an input to it (`simulate.py` builds layouts and traffic) or a reading off
